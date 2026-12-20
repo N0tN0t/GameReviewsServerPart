@@ -45,7 +45,7 @@ docker compose up -d --build
 2. Зарегистрируйте пользователя через `POST /api/v1/auth/register` (получите JWT-токен).
 3. Чтобы создать первую игру в каталоге, выдайте пользователю права администратора:
    ```bash
-   docker compose exec postgres psql -U app_user -d game_reviews -c "UPDATE users SET role = 'admin';"
+   docker compose exec postgres psql -U root -d game_reviews -c "UPDATE users SET role = 'admin';"
    ```
 4. Выполните вход через `POST /api/v1/auth/login`, скопируйте `access_token` и нажмите кнопку **Authorize** в правом верхнем углу Swagger UI.
 5. Создайте карточку игры через `POST /api/v1/games` и скопируйте её `id`.
