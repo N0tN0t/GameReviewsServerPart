@@ -29,3 +29,17 @@ def test_detect_review_bombing_ignores_low_volume():
     assert not detect_review_bombing(
         window, baseline_hourly_rate=1.0, historical_ratings=historical
     )
+
+
+def test_detect_review_bombing_exact_75_percent_is_false():
+    window = [1] * 15 + [5] * 5
+    historical = [8, 9, 8, 8, 9, 7, 8, 9, 8, 8]
+    assert not detect_review_bombing(
+        window, baseline_hourly_rate=1.0, historical_ratings=historical
+    )
+
+
+def test_detect_review_bombing_above_75_percent_is_true():
+    window = [1] * 16 + [5] * 4
+    historical = [8, 9, 8, 8, 9, 7, 8, 9, 8, 8]
+    assert detect_review_bombing(window, baseline_hourly_rate=1.0, historical_ratings=historical)

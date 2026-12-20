@@ -8,6 +8,7 @@ class Settings(BaseSettings):
     jwt_secret: str = "dev-secret-key-at-least-32-bytes-long"
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 120
+    refresh_token_expire_days: int = 7
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import func, select, update
@@ -50,19 +51,36 @@ class GameRepository:
         return res.scalar_one_or_none()
 
     async def list_games(
-        self, query: str | None = None, limit: int = 20, offset: int = 0
+        self,
+        query: str | None = None,
+        genre: str | None = None,
+        platform: str | None = None,
+        limit: int = 20,
+        offset: int = 0,
     ) -> list[GameModel]:
         stmt = (
             select(GameModel).order_by(GameModel.bayesian_rating.desc()).limit(limit).offset(offset)
         )
         if query:
             stmt = stmt.where(GameModel.title.ilike(f"%{query}%"))
+        if genre:
+            stmt = stmt.where(GameModel.genres.contains([genre]))
+        if platform:
+            stmt = stmt.where(GameModel.platforms.contains([platform]))
         res = await self._session.execute(stmt)
         return list(res.scalars().all())
 
-    async def create(self, **kwargs) -> GameModel:
+    async def create(self, **kwargs: Any) -> GameModel:
         game = GameModel(**kwargs)
         self._session.add(game)
+        await self._session.commit()
+        await self._session.refresh(game)
+        return game
+
+    async def update_metadata(self, game: GameModel, **fields: Any) -> GameModel:
+        for key, value in fields.items():
+            setattr(game, key, value)
+        game.updated_at = datetime.now(UTC)
         await self._session.commit()
         await self._session.refresh(game)
         return game
@@ -104,6 +122,15 @@ class ReviewRepository:
         res = await self._session.execute(select(ReviewModel).where(ReviewModel.id == review_id))
         return res.scalar_one_or_none()
 
+    async def get_by_user_and_game(self, user_id: UUID, game_id: UUID) -> ReviewModel | None:
+        res = await self._session.execute(
+            select(ReviewModel).where(
+                ReviewModel.user_id == user_id,
+                ReviewModel.game_id == game_id,
+            )
+        )
+        return res.scalar_one_or_none()
+
     async def list_by_game(
         self, game_id: UUID, limit: int = 20, offset: int = 0
     ) -> list[ReviewModel]:
@@ -117,17 +144,17 @@ class ReviewRepository:
         res = await self._session.execute(stmt)
         return list(res.scalars().all())
 
-    async def has_duplicate_hash_recent(self, content_hash: str) -> bool:
+    async def has_duplicate_hash_recent(
+        self, content_hash: str, exclude_review_id: UUID | None = None
+    ) -> bool:
         since = datetime.now(UTC) - timedelta(hours=24)
-        stmt = (
-            select(ReviewModel.id)
-            .where(
-                ReviewModel.content_hash == content_hash,
-                ReviewModel.created_at >= since,
-            )
-            .limit(1)
+        stmt = select(ReviewModel.id).where(
+            ReviewModel.content_hash == content_hash,
+            ReviewModel.created_at >= since,
         )
-        res = await self._session.execute(stmt)
+        if exclude_review_id is not None:
+            stmt = stmt.where(ReviewModel.id != exclude_review_id)
+        res = await self._session.execute(stmt.limit(1))
         return res.scalar_one_or_none() is not None
 
     async def upsert_review(
@@ -140,12 +167,7 @@ class ReviewRepository:
         status: str,
         triggered_rule: str,
     ) -> tuple[ReviewModel, bool]:
-        stmt = select(ReviewModel).where(
-            ReviewModel.user_id == user_id,
-            ReviewModel.game_id == game_id,
-        )
-        res = await self._session.execute(stmt)
-        existing = res.scalar_one_or_none()
+        existing = await self.get_by_user_and_game(user_id, game_id)
 
         is_created = existing is None
         if existing is None:
@@ -263,8 +285,8 @@ class ReviewRepository:
             update(ReviewModel)
             .where(
                 ReviewModel.game_id == game_id,
+                ReviewModel.status == "approved",
                 ReviewModel.created_at >= since,
-                ReviewModel.rating.in_([1, 10]),
             )
             .values(is_anomalous=True)
         )

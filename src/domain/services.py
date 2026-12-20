@@ -50,7 +50,7 @@ def detect_review_bombing(
         return False
 
     extreme_count = sum(1 for r in window_ratings if r in (1, 10))
-    if (extreme_count / volume) < extreme_share_threshold:
+    if (extreme_count / volume) <= extreme_share_threshold:
         return False
 
     if len(historical_ratings) < 10:
