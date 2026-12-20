@@ -1,28 +1,24 @@
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.infrastructure.db.repositories import UserRepository
-from src.infrastructure.security import create_access_token, hash_password, verify_password
-from src.presentation.dependencies import get_db_session, rate_limit
-from src.presentation.schemas import LoginSchema, RegisterSchema, TokenResponseSchema
+from src.application.use_cases import AuthUseCase, ConflictError, UnauthorizedError
+from src.presentation.dependencies import get_auth_use_case, rate_limit
+from src.presentation.schemas import (
+    LoginSchema,
+    RefreshTokenSchema,
+    RegisterSchema,
+    TokenResponseSchema,
+)
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Auth"])
 
 
 @router.post("/register", response_model=TokenResponseSchema, status_code=status.HTTP_201_CREATED)
-async def register(body: RegisterSchema, session: AsyncSession = Depends(get_db_session)):
-    repo = UserRepository(session)
-    if await repo.get_by_email(body.email) or await repo.get_by_username(body.username):
-        raise HTTPException(
-            status_code=409, detail="Пользователь с таким email или логином уже есть"
-        )
-
-    user = await repo.create(
-        username=body.username,
-        email=body.email,
-        password_hash=hash_password(body.password),
-    )
-    return TokenResponseSchema(access_token=create_access_token(user.id, user.role))
+async def register(body: RegisterSchema, use_case: AuthUseCase = Depends(get_auth_use_case)):
+    try:
+        access, refresh = await use_case.register(body.username, body.email, body.password)
+    except ConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return TokenResponseSchema(access_token=access, refresh_token=refresh)
 
 
 @router.post(
@@ -30,9 +26,20 @@ async def register(body: RegisterSchema, session: AsyncSession = Depends(get_db_
     response_model=TokenResponseSchema,
     dependencies=[Depends(rate_limit(max_requests=10, window_seconds=60))],
 )
-async def login(body: LoginSchema, session: AsyncSession = Depends(get_db_session)):
-    repo = UserRepository(session)
-    user = await repo.get_by_email(body.email)
-    if user is None or not verify_password(body.password, user.password_hash):
-        raise HTTPException(status_code=401, detail="Неверный email или пароль")
-    return TokenResponseSchema(access_token=create_access_token(user.id, user.role))
+async def login(body: LoginSchema, use_case: AuthUseCase = Depends(get_auth_use_case)):
+    try:
+        access, refresh = await use_case.login(body.email, body.password)
+    except UnauthorizedError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    return TokenResponseSchema(access_token=access, refresh_token=refresh)
+
+
+@router.post("/refresh", response_model=TokenResponseSchema)
+async def refresh_tokens(
+    body: RefreshTokenSchema, use_case: AuthUseCase = Depends(get_auth_use_case)
+):
+    try:
+        access, refresh = use_case.refresh(body.refresh_token)
+    except UnauthorizedError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    return TokenResponseSchema(access_token=access, refresh_token=refresh)

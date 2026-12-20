@@ -10,3 +10,5 @@ RUN pip install --no-cache-dir ".[dev]"
 
 COPY src ./src
 COPY tests ./tests
+COPY .flake8 .
+COPY pyproject.toml .

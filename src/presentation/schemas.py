@@ -2,7 +2,7 @@ from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
 
 class RegisterSchema(BaseModel):
@@ -16,8 +16,13 @@ class LoginSchema(BaseModel):
     password: str
 
 
+class RefreshTokenSchema(BaseModel):
+    refresh_token: str
+
+
 class TokenResponseSchema(BaseModel):
     access_token: str
+    refresh_token: str
     token_type: str = "bearer"
 
 
@@ -29,6 +34,15 @@ class GameCreateSchema(BaseModel):
     release_date: date | None = None
     genres: list[str] = Field(default_factory=list)
     platforms: list[str] = Field(default_factory=list)
+
+
+class GameUpdateSchema(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = None
+    developer: str | None = Field(default=None, min_length=1, max_length=150)
+    release_date: date | None = None
+    genres: list[str] | None = None
+    platforms: list[str] | None = None
 
 
 class GameCardSchema(BaseModel):
@@ -49,6 +63,13 @@ class GameCardSchema(BaseModel):
 class ReviewUpsertSchema(BaseModel):
     rating: int = Field(ge=1, le=10)
     text: str = Field(min_length=20, max_length=5000)
+
+    @field_validator("text", mode="before")
+    @classmethod
+    def normalize_whitespace(cls, value: object) -> object:
+        if isinstance(value, str):
+            return " ".join(value.split())
+        return value
 
 
 class ReviewResponseSchema(BaseModel):

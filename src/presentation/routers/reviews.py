@@ -1,14 +1,16 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.application.use_cases import ForbiddenError, NotFoundError, ReviewUseCase
-from src.infrastructure.db.repositories import ReviewRepository
+from src.application.use_cases import (
+    BadRequestError,
+    ForbiddenError,
+    NotFoundError,
+    ReviewUseCase,
+)
 from src.presentation.dependencies import (
     get_current_user,
     get_current_user_id,
-    get_db_session,
     get_review_use_case,
     rate_limit,
 )
@@ -22,9 +24,12 @@ async def list_reviews(
     game_id: UUID,
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
-    session: AsyncSession = Depends(get_db_session),
+    use_case: ReviewUseCase = Depends(get_review_use_case),
 ):
-    return await ReviewRepository(session).list_by_game(game_id, limit=limit, offset=offset)
+    try:
+        return await use_case.list_game_reviews(game_id, limit=limit, offset=offset)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.put(
@@ -72,13 +77,12 @@ async def vote_review(
     review_id: UUID,
     body: VoteSchema,
     user_id: UUID = Depends(get_current_user_id),
-    session: AsyncSession = Depends(get_db_session),
+    use_case: ReviewUseCase = Depends(get_review_use_case),
 ):
-    repo = ReviewRepository(session)
-    review = await repo.get_by_id(review_id)
-    if review is None:
-        raise HTTPException(status_code=404, detail="Отзыв не найден")
-    if review.user_id == user_id:
-        raise HTTPException(status_code=400, detail="Нельзя голосовать за собственный отзыв")
-    await repo.add_vote(user_id=user_id, review_id=review_id, is_helpful=body.is_helpful)
+    try:
+        await use_case.vote_review(review_id=review_id, user_id=user_id, is_helpful=body.is_helpful)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except BadRequestError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"status": "ok"}
