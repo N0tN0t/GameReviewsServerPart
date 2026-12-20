@@ -26,6 +26,9 @@ class Base(DeclarativeBase):
 
 class UserModel(Base):
     __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint("role IN ('user', 'moderator', 'admin')", name="ck_users_role"),
+    )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     username: Mapped[str] = mapped_column(String(50), unique=True, nullable=False)
@@ -40,6 +43,10 @@ class UserModel(Base):
 
 class GameModel(Base):
     __tablename__ = "games"
+    __table_args__ = (
+        Index("ix_games_genres_gin", "genres", postgresql_using="gin"),
+        Index("ix_games_platforms_gin", "platforms", postgresql_using="gin"),
+    )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     slug: Mapped[str] = mapped_column(String(120), unique=True, index=True)
@@ -63,6 +70,10 @@ class ReviewModel(Base):
     __table_args__ = (
         UniqueConstraint("user_id", "game_id", name="uq_reviews_user_game"),
         CheckConstraint("rating BETWEEN 1 AND 10", name="ck_reviews_rating_range"),
+        CheckConstraint(
+            "status IN ('approved', 'pending_review', 'rejected')",
+            name="ck_reviews_status",
+        ),
         Index(
             "ix_reviews_valid_agg",
             "game_id",

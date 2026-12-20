@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 from uuid import UUID
 
 import aio_pika
@@ -10,7 +11,13 @@ from src.infrastructure.cache.redis_cache import RedisGameCache
 from src.infrastructure.config import settings
 from src.infrastructure.db.repositories import GameRepository, ReviewRepository
 from src.infrastructure.db.session import async_session_factory
-from src.infrastructure.messaging.rabbitmq import declare_topology
+from src.infrastructure.messaging.rabbitmq import (
+    MAX_RETRIES,
+    RETRY_QUEUE_NAME,
+    declare_topology,
+)
+
+logger = logging.getLogger(__name__)
 
 
 async def main() -> None:
@@ -23,9 +30,15 @@ async def main() -> None:
     queue = await declare_topology(channel)
 
     async def on_message(message: aio_pika.abc.AbstractIncomingMessage) -> None:
-        async with message.process(requeue=False):
+        try:
             payload = json.loads(message.body.decode("utf-8"))
             game_id = UUID(payload["game_id"])
+        except (ValueError, KeyError, UnicodeDecodeError):
+            logger.exception("Некорректное сообщение отправлено в DLQ")
+            await message.reject(requeue=False)
+            return
+
+        try:
             async with async_session_factory() as session:
                 use_case = RatingRecalculationUseCase(
                     game_repo=GameRepository(session),
@@ -33,6 +46,21 @@ async def main() -> None:
                 )
                 await use_case.recalculate_for_game(game_id)
             await cache_adapter.invalidate_game(game_id)
+            await message.ack()
+        except Exception:
+            retries = int((message.headers or {}).get("x-retry-count", 0))
+            if retries < MAX_RETRIES:
+                retry_msg = aio_pika.Message(
+                    body=message.body,
+                    delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
+                    headers={"x-retry-count": retries + 1},
+                )
+                await channel.default_exchange.publish(retry_msg, routing_key=RETRY_QUEUE_NAME)
+                await message.ack()
+                logger.warning("Повтор %s/%s для game_id=%s", retries + 1, MAX_RETRIES, game_id)
+            else:
+                logger.exception("Лимит повторов исчерпан для game_id=%s, отправка в DLQ", game_id)
+                await message.reject(requeue=False)
 
     await queue.consume(on_message)
     try:
